@@ -1,0 +1,76 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# IDEs & Editors
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+
+# Jupyter Notebooks
+.ipynb_checkpoints
+*-checkpoint.ipynb
+
+# Competition Submission & Temporary Evaluation outputs
+submission.zip
+*.zip
+results/
+runs/
+logs/
+wandb/
+*.log
+
+# Local training checkpoints & weights (keep submission/adapters tracked)
+training/checkpoints/
+training/outputs/
+
+# Local large data / caches (keep gitkeeps)
+data/raw/*
+!data/raw/.gitkeep
+data/sft/*
+!data/sft/.gitkeep
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
