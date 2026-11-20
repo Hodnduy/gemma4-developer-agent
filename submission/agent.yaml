@@ -1,8 +1,5 @@
 name: swe_agent
 model: gemma-4-31b-it-qat-w4a16-ct
-# If you train custom LoRA weights using training/train_lora.py,
-# place them under adapters/<name>/ and uncomment the line below:
-# adapter: main_lora
 instruction: !include prompts/system.md
 tools:
   - run_command

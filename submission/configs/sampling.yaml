@@ -1,6 +1,11 @@
+# Official 4x L4 production sampling profile (max_model_len=32768).
+# max_output_tokens=8192 leaves 24576 input tokens of headroom (above compaction
+# threshold=14336), preventing ContextWindowExceededError on large turns.
+# For 2-GPU interactive Kaggle testing (max_model_len=16384), package with
+# --sampling-override evaluation/profiles/sampling_2xgpu_dev.yaml.
 temperature: 0.2
 top_p: 0.95
-max_output_tokens: 4096
+max_output_tokens: 8192
 thinking_config:
-  thinking_budget: 1024
-  include_thoughts: false
+  thinking_budget: 3072
+  include_thoughts: true

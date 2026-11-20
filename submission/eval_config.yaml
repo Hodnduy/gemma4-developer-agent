@@ -1,7 +1,7 @@
 # Participant evaluation configuration for Stage 1 inference.
-# Controls per-task execution budgets and sandbox command timeouts.
+# Calibrated for Kaggle's 12-hour global budget (~116-120 tasks, incl. setup).
 evaluation:
   timeout_seconds: 90
-  max_tool_calls: 40
-  max_time_minutes: 8
+  max_tool_calls: 32
+  max_time_minutes: 6
   max_turns: 80
