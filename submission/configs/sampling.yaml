@@ -1,11 +1,11 @@
-# Official 4x L4 production sampling profile (max_model_len=32768).
-# max_output_tokens=8192 leaves 24576 input tokens of headroom (above compaction
-# threshold=14336), preventing ContextWindowExceededError on large turns.
-# For 2-GPU interactive Kaggle testing (max_model_len=16384), package with
-# --sampling-override evaluation/profiles/sampling_2xgpu_dev.yaml.
+# Official 4x L4 production sampling profile (max_model_len=32768, compaction=14336).
+# include_thoughts=true is REQUIRED for Gemma 4 31B to stay in-distribution (avoids
+# repeat loops & malformed tool arg keys) and lets ADK LlmEventSummarizer read thought
+# text during compaction instead of suffering blank amnesia.
+# thinking_budget=768 + max_output_tokens=4096 keeps turns compact (~15-20s) & safe.
 temperature: 0.2
 top_p: 0.95
-max_output_tokens: 8192
+max_output_tokens: 4096
 thinking_config:
-  thinking_budget: 3072
+  thinking_budget: 768
   include_thoughts: true
