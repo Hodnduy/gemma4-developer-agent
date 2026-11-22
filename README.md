@@ -45,6 +45,43 @@ The benchmark evaluates agents on solving real-world Python bug fixes and featur
 
 ---
 
+## 🔒 Hidden Test Set & Private Evaluation Mechanics
+
+Summary of official competition pages and Kaggle Staff / Host clarifications from the competition discussion board (verified as of November 2026).
+
+### Execution & Final Scoring Lifecycle (No Post-Deadline Re-run)
+- **Public & Private Run Together at Submission Time:** Every submission is evaluated on **all ~120 hidden tasks (both public and private splits) in the same 12-hour run** — inclusive of vLLM server startup and sandbox setup, excluding patch verification time ([Ryan Holbrook, #745805](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/745805)).
+- **No Separate Re-run After Deadline:** Hosts intentionally evaluate the full test set on every submission so that any submission receiving a Public LB score is guaranteed to have completed cleanly on the Private split too, avoiding silent private-only crashes after deadline ([Ryan Holbrook, #746008](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/746008)).
+- **Final Selection & Tie-Breaking:** After the Final Submission Deadline (December 2, 2026), Kaggle unlocks the pre-computed Private LB scores and takes the **better of up to 2 selected Final Submissions** ([Elan Markowitz, #752220](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/752220)). Ties are broken by **earlier submission timestamp** ([Ryan Holbrook, #760126](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/760126)). The same private scoring and tie-breaking rules apply to the **$10,000 Small Model Bonus** (Gemma E2B / E4B) ([Elan Markowitz, #751104](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/751104)).
+- **Single-Run Variance (No Deterministic / Multi-Run Averaging):** Each submission is scored from a single execution; hosts noted deterministic inference would not eliminate score variance across near-identical submissions ([Ryan Holbrook, #760126](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/760126)). Community measurements on identical bundles observed a single-run Public LB standard deviation of ~1.43–1.78 tasks (see [gemma-4-lb-58-tasks-bronze-is-a-124-team-tie.ipynb](./gemma-4-lb-58-tasks-bronze-is-a-124-team-tie.ipynb)).
+
+### Scope, Size & Codebase Characteristics (Public vs. Private Test)
+Public and private test tasks are two halves of the same curated hidden test set, built with identical task schema, graph/embedding generation, and verification pipelines:
+
+| Aspect | Verified Details | Source |
+| :--- | :--- | :--- |
+| **Task Count & Split** | ~120 tasks total, evenly divided 50/50. Observed 2-decimal truncated Public LB scores uniquely identify **58 public tasks** (~0.0172/task), implying **~58–62 private tasks**. | Data page, [#743506](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/743506) |
+| **Repositories** | Drawn exclusively from **non-public private repositories**. **Zero overlap** with the 4 public dev repos (`fastapi`, `rich`, `requests`, `httpx`). | [#744951](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/744951), [#747248](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/747248) |
+| **Language & Diversity** | Real-world **Python** bug fixes and feature requests across *"a variety of repos of varying sizes and domains"*; task counts are uneven across repos. | Data page, [#748428](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/748428) |
+| **`async def` Usage** | **0 private repo tasks** touch `async def` functions; `async def` makes up **≤1.8%** of all functions across the private repos (very different from `fastapi`/`httpx` in dev). | [Elan Markowitz, #745998](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/745998) |
+| **Task Quality & Gold Patch** | Reviewed and edited much more thoroughly than dev tasks to remove impossible/underspecified cases. **100% of test tasks pass verification with the gold patch** (fail before, pass after). | [#743817](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/743817), [#747248](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/747248), [#748428](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/748428) |
+| **Difficulty Filter** | Filtered using a strong commercial frontier model with a simple config, keeping only tasks it solved or missed by at most 1 assertion (verified solvable from the given prompt). | [#743817](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/743817), [#748428](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/748428) |
+| **Sandbox & Scorer** | Same Docker sandbox as dev with repo-specific offline `wheels/` (no network timeout delay during setup). Package & test dependencies are pre-installed and importable in-place; agents can run `pytest`. Scorer runs `pytest` with a **300s per-task timeout** (gold patches finish well within this). `eval_config.yaml` affects agent execution only, not scoring. | [Ryan Holbrook, #748428](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/748428) |
+
+### Undisclosed Details (Unanswered in Discussions)
+- **Task-Level vs. Repo-Level Public/Private Split:** Hosts have not confirmed whether public and private splits share the same private repositories (random task split) or separate repositories ([#752017](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/752017)). A repo-level split would increase public-to-private domain shift and shake-up.
+- **Specific Repository Metadata:** Repository names, total repo count, specific application domains, and any non-Python auxiliary code ratio have not been disclosed ([#745796](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/745796), [#755391](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/755391)).
+- **Prompt Origin Ratio:** Breakdown of `problem_statement` coming from GitHub issues vs. PR descriptions is undisclosed ([#753499](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/753499)).
+- **Per-Submission Telemetry:** Failure/timeout counts on hidden tasks are intentionally withheld to prevent probing ([#745805](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/745805)).
+
+> [!TIP]
+> **Engineering & Submission Takeaways:**
+> 1. **Budget for ~120 tasks, not ~60:** Every 12-hour submission processes both public and private splits (plus vLLM startup & sandbox setup).
+> 2. **Avoid overfitting to dev repos / async code:** None of the 4 dev repos appear in test, and private test tasks do not involve `async def`. Favor general Python repo-navigation and `pytest` debugging skills/LoRA data.
+> 3. **Always use both Final Submission slots:** There is zero downside (best private score wins), and using 2 strong/diverse runs hedges against single-run stochastic variance on ~58–62 private tasks.
+
+---
+
 ## 🏗️ Submission Architecture & Contract
 
 Submissions are packaged as a `submission.zip` containing a declarative ADK configuration (`agent.yaml`), prompts, custom tools/skills, and optional PEFT LoRA adapters.
