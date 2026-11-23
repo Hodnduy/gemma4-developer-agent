@@ -118,6 +118,8 @@ def _is_protected(rel_path: Path) -> bool:
 
 
 def _normalize_argv(raw_argv: list[str]) -> list[str]:
+    if len(raw_argv) >= 2 and raw_argv[0] == "--" and raw_argv[1].startswith("-"):
+        raw_argv = raw_argv[1:]
     if len(raw_argv) == 1:
         item = raw_argv[0].strip()
         if item.startswith("{") and item.endswith("}"):

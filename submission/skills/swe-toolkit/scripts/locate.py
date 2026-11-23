@@ -12,7 +12,8 @@ import shlex
 import sys
 from pathlib import Path
 
-MAX_OUTPUT_CHARS = 4400
+MAX_OUTPUT_CHARS = 4800
+MAX_OUTLINE_CHARS = 3500
 MAX_VIEW_LINES = 150
 SKIP_DIRS = frozenset({
     ".git",
@@ -34,6 +35,30 @@ SKIP_DIRS = frozenset({
     "benchmarks",
 })
 TEST_DIRS = frozenset({"tests", "test", "testing"})
+GENERIC_STEMS = frozenset({
+    "__init__",
+    "init",
+    "utils",
+    "util",
+    "helpers",
+    "helper",
+    "base",
+    "core",
+    "models",
+    "model",
+    "types",
+    "typing",
+    "common",
+    "exceptions",
+    "errors",
+    "cli",
+    "main",
+    "constants",
+    "config",
+    "compat",
+    "internal",
+})
+GENERIC_DIR_PARTS = frozenset({"src", "lib", "pkg", "packages"})
 
 
 def _find_git_workspace(candidate: Path) -> Path | None:
@@ -115,6 +140,8 @@ def _resolve_rel(root: Path, raw: str) -> Path:
 
 
 def _normalize_argv(raw_argv: list[str]) -> list[str]:
+    if len(raw_argv) >= 2 and raw_argv[0] == "--" and raw_argv[1].startswith("-"):
+        raw_argv = raw_argv[1:]
     if len(raw_argv) == 1:
         item = raw_argv[0].strip()
         if item.startswith("{") and item.endswith("}"):
@@ -137,23 +164,74 @@ def _normalize_argv(raw_argv: list[str]) -> list[str]:
     return raw_argv
 
 
+def _short_annotation(ann: ast.AST | None, max_len: int = 24) -> str:
+    if ann is None:
+        return ""
+    # Unwrap PEP 593 Annotated[T, metadata...] so verbose Doc(...) metadata never bloats signatures
+    if isinstance(ann, ast.Subscript):
+        val = ann.value
+        is_annotated = (isinstance(val, ast.Name) and val.id == "Annotated") or (
+            isinstance(val, ast.Attribute) and val.attr == "Annotated"
+        )
+        if is_annotated and isinstance(ann.slice, ast.Tuple) and ann.slice.elts:
+            return _short_annotation(ann.slice.elts[0], max_len=max_len)
+    try:
+        rendered = ast.unparse(ann).strip()
+    except Exception:
+        return ""
+    if "\n" in rendered or "\r" in rendered or len(rendered) > max_len:
+        return ""
+    return rendered
+
+
+def _short_default(node: ast.AST | None) -> str:
+    if node is None:
+        return ""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (type(None), bool, int, float)):
+        return f"={node.value!r}"
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) <= 10 and "\n" not in node.value:
+        return f"={node.value!r}"
+    return "=..."
+
+
+def _fmt_arg(arg: ast.arg, default: ast.AST | None = None, prefix: str = "") -> str:
+    ann = _short_annotation(arg.annotation, max_len=20)
+    base = f"{prefix}{arg.arg}: {ann}" if ann else f"{prefix}{arg.arg}"
+    return f"{base}{_short_default(default)}"
+
+
 def _fmt_signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     prefix = "async def " if isinstance(node, ast.AsyncFunctionDef) else "def "
-    try:
-        args_str = ast.unparse(node.args)
-    except Exception:
-        args_str = "..."
-    if len(args_str) > 90:
-        args_str = args_str[:87] + "..."
-    ret = ""
-    if node.returns is not None:
-        try:
-            r = ast.unparse(node.returns)
-            if len(r) <= 40:
-                ret = f" -> {r}"
-        except Exception:
-            pass
-    return f"{prefix}{node.name}({args_str}){ret}"
+    a = node.args
+    parts: list[str] = []
+
+    pos_all = [*a.posonlyargs, *a.args]
+    num_pos_defaults = len(a.defaults)
+    default_start = len(pos_all) - num_pos_defaults
+    for idx, arg in enumerate(pos_all):
+        default = a.defaults[idx - default_start] if idx >= default_start else None
+        parts.append(_fmt_arg(arg, default))
+        if a.posonlyargs and idx == len(a.posonlyargs) - 1:
+            parts.append("/")
+
+    if a.vararg is not None:
+        parts.append(_fmt_arg(a.vararg, prefix="*"))
+    elif a.kwonlyargs:
+        parts.append("*")
+
+    for arg, default in zip(a.kwonlyargs, a.kw_defaults):
+        parts.append(_fmt_arg(arg, default))
+
+    if a.kwarg is not None:
+        parts.append(_fmt_arg(a.kwarg, prefix="**"))
+
+    args_str = ", ".join(parts)
+    if len(args_str) > 72:
+        args_str = args_str[:69].rstrip(", ") + "..."
+    ret_ann = _short_annotation(node.returns, max_len=28)
+    ret = f" -> {ret_ann}" if ret_ann else ""
+    sig = f"{prefix}{node.name}({args_str}){ret}"
+    return re.sub(r"\s+", " ", sig)
 
 
 def _collect_ast_symbols(source: str, filepath: str) -> list[dict]:
@@ -231,7 +309,7 @@ def _iter_py_files(root: Path, pkg: str | None, *, tests_only: bool = False, inc
 
         in_test_dir = bool(parts & TEST_DIRS)
         for fn in sorted(filenames):
-            if not fn.endswith(".py"):
+            if not fn.endswith(".py") or fn.startswith("."):
                 continue
             is_test_file = in_test_dir or fn.startswith("test_") or fn.endswith("_test.py")
             if tests_only and not is_test_file:
@@ -242,32 +320,152 @@ def _iter_py_files(root: Path, pkg: str | None, *, tests_only: bool = False, inc
     return results
 
 
-def _find_related_tests(root: Path, keywords: list[str], limit: int = 8) -> list[str]:
-    clean_kws = [k.lower() for k in keywords if len(k) >= 3]
-    if not clean_kws:
+def _fmt_symbol_line(it: dict, *, compact: bool = False) -> str:
+    pad = "  " * it["indent"]
+    if compact:
+        return f"{pad}L{it['start']}-L{it['end']}: {it['kind']} {it['name']}"
+    return f"{pad}L{it['start']}-L{it['end']}: {it['sig']}"
+
+
+def _render_ast_outline(symbols: list[dict], max_chars: int = MAX_OUTLINE_CHARS) -> list[str]:
+    """Render AST outline guaranteeing all top-level classes/functions stay visible in large files."""
+    if not symbols:
         return []
+    full_lines = [_fmt_symbol_line(it) for it in symbols]
+    if sum(len(ln) + 1 for ln in full_lines) <= max_chars:
+        return full_lines
+
+    # Group into top-level blocks (indent == 0) + nested children (indent > 0)
+    blocks: list[tuple[dict, list[dict]]] = []
+    for it in symbols:
+        if it["indent"] == 0 or not blocks:
+            blocks.append((it, []))
+        else:
+            blocks[-1][1].append(it)
+
+    top_lines = [_fmt_symbol_line(top) for top, _ in blocks]
+    if sum(len(ln) + 1 for ln in top_lines) > max_chars:
+        top_lines = [_fmt_symbol_line(top, compact=True) for top, _ in blocks]
+
+    # Reserve budget for top-level lines plus potential per-class omission summary lines
+    used = sum(len(ln) + 1 for ln in top_lines)
+    summary_reserve = sum(64 for _, kids in blocks if kids)
+    child_budget = max(0, max_chars - used - summary_reserve)
+
+    # Fair round-robin allocation of nested methods across classes
+    chosen_counts = [0] * len(blocks)
+    if child_budget > 0:
+        max_kids = max((len(kids) for _, kids in blocks), default=0)
+        spent = 0
+        for depth_idx in range(max_kids):
+            added_any = False
+            for b_idx, (_, kids) in enumerate(blocks):
+                if depth_idx >= len(kids):
+                    continue
+                cand = _fmt_symbol_line(kids[depth_idx])
+                cost = len(cand) + 1
+                if spent + cost <= child_budget:
+                    chosen_counts[b_idx] += 1
+                    spent += cost
+                    added_any = True
+            if not added_any:
+                break
+
+    out: list[str] = []
+    for b_idx, (top, kids) in enumerate(blocks):
+        out.append(top_lines[b_idx])
+        take = chosen_counts[b_idx]
+        for k in kids[:take]:
+            out.append(_fmt_symbol_line(k))
+        omitted = len(kids) - take
+        if omitted > 0:
+            out.append(f"  ... [+{omitted} more methods in {top['name']}; pass --symbol {top['name']}]")
+    return out
+
+
+def _extract_file_test_keywords(rel_path: Path, symbol: str | None) -> tuple[list[str], str | None]:
+    """Build targeted test-lookup keywords and dotted module hint, handling generic filenames & src/ layouts."""
+    parts = list(rel_path.parts)
+    if parts and parts[0].lower() in GENERIC_DIR_PARTS and len(parts) >= 2:
+        mod_parts = parts[1:]
+    else:
+        mod_parts = parts
+
+    module_hint: str | None = None
+    if mod_parts and mod_parts[-1].endswith(".py"):
+        stem = Path(mod_parts[-1]).stem
+        dotted = mod_parts[:-1] if stem == "__init__" else [*mod_parts[:-1], stem]
+        if len(dotted) >= 2 and all(p.isidentifier() for p in dotted):
+            module_hint = ".".join(dotted)
+
+    raw_stem = rel_path.stem.lower()
+    stem_tokens = [p for p in re.split(r"[^A-Za-z0-9]+", rel_path.stem) if len(p) >= 3 and p.lower() != "init"]
+    parent_dirs = [p for p in mod_parts[:-1] if p.lower() not in GENERIC_DIR_PARTS]
+
+    kws: list[str] = []
+    if raw_stem in GENERIC_STEMS or not stem_tokens:
+        # Prefer immediate subpackage directory names (e.g., `auth` in `src/pkg/auth/utils.py`)
+        subpkg_dirs = parent_dirs[1:] if len(parent_dirs) >= 2 else parent_dirs
+        for d in reversed(subpkg_dirs):
+            kws.extend(p for p in re.split(r"[^A-Za-z0-9]+", d) if len(p) >= 3)
+        if not kws:
+            kws.extend(stem_tokens)
+    else:
+        kws.extend(stem_tokens)
+
+    if symbol:
+        kws.extend(p for p in re.split(r"[^A-Za-z0-9]+", symbol) if len(p) >= 3)
+
+    return list(dict.fromkeys(kws)), module_hint
+
+
+def _find_related_tests(
+    root: Path,
+    keywords: list[str],
+    *,
+    module_hint: str | None = None,
+    limit: int = 8,
+) -> list[str]:
+    clean_kws = [k.lower() for k in keywords if len(k) >= 3]
+    mod_l = module_hint.lower() if module_hint and "." in module_hint else None
+    mod_parent_l = mod_l.rsplit(".", 1)[0] if mod_l and mod_l.count(".") >= 2 else None
+    if not clean_kws and not mod_l:
+        return []
+
     scored: list[tuple[int, Path, list[str]]] = []
     for tpath in _iter_py_files(root, None, tests_only=True):
         rel = str(tpath.relative_to(root))
         rel_l = rel.lower()
         score = sum(4 for k in clean_kws if k in rel_l)
-        matched_tests: list[str] = []
         try:
             text = tpath.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         text_l = text.lower()
         content_hits = sum(2 for k in clean_kws if k in text_l)
+        if mod_l and mod_l in text_l:
+            content_hits += 6
+        elif mod_parent_l and mod_parent_l in text_l:
+            content_hits += 4
         if score == 0 and content_hits == 0:
             continue
         score += content_hits
+
+        kw_matched: list[str] = []
+        fallback_tests: list[str] = []
         for m in re.finditer(r"^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(", text, re.MULTILINE):
             tname = m.group(1)
             ln = text.count("\n", 0, m.start()) + 1
-            if any(k in tname.lower() for k in clean_kws) or len(matched_tests) < 4:
-                matched_tests.append(f"{tname}:L{ln}")
-            if len(matched_tests) >= 6:
+            entry = f"{tname}:L{ln}"
+            if any(k in tname.lower() for k in clean_kws):
+                if len(kw_matched) < 5:
+                    kw_matched.append(entry)
+            elif len(fallback_tests) < 3:
+                fallback_tests.append(entry)
+            if len(kw_matched) >= 5:
                 break
+
+        matched_tests = kw_matched if len(kw_matched) >= 3 else [*kw_matched, *fallback_tests][:5]
         scored.append((score, tpath, matched_tests))
     scored.sort(key=lambda x: (-x[0], str(x[1])))
     lines: list[str] = []
@@ -309,6 +507,20 @@ def _handle_file(root: Path, filepath: str, symbol: str | None, lines_spec: str 
             out.append(f"Matched {len(matched)} AST symbol(s) for {symbol!r}:")
             for it in matched[:3]:
                 out.append(f"\n-- {it['qual']} (L{it['start']}-L{it['end']}) --")
+                span_len = it["end"] - it["start"] + 1
+                if it["kind"] == "class" and span_len > MAX_VIEW_LINES:
+                    prefix_q = it["qual"] + "."
+                    members = [
+                        {**m, "indent": max(0, m["indent"] - it["indent"] - 1)}
+                        for m in symbols
+                        if m["qual"].startswith(prefix_q)
+                    ]
+                    if members:
+                        out.append(f"Class Members ({len(members)}; pass --symbol {it['qual']}.<method> to read):")
+                        out.extend(_render_ast_outline(members, max_chars=2400))
+                        out.append(f"\nClass Header Preview (L{it['start']}-L{min(it['end'], it['start'] + 39)}):")
+                        out.append(_numbered_slice(raw_lines, it["start"], min(it["end"], it["start"] + 39)))
+                        continue
                 out.append(_numbered_slice(raw_lines, it["start"], it["end"]))
         else:
             hits = [i + 1 for i, ln in enumerate(raw_lines) if sym_l in ln.lower()]
@@ -321,18 +533,12 @@ def _handle_file(root: Path, filepath: str, symbol: str | None, lines_spec: str 
     else:
         if symbols:
             out.append("AST Outline:")
-            for it in symbols[:120]:
-                pad = "  " * it["indent"]
-                out.append(f"{pad}L{it['start']}-L{it['end']}: {it['sig']}")
-            if len(symbols) > 120:
-                out.append(f"... [{len(symbols) - 120} more symbols omitted; pass --symbol or --lines]")
+            out.extend(_render_ast_outline(symbols, max_chars=MAX_OUTLINE_CHARS))
         else:
             out.append(_numbered_slice(raw_lines, 1, min(len(raw_lines), 80)))
 
-    stem_kws = [p for p in re.split(r"[^A-Za-z0-9]+", Path(rel).stem) if len(p) >= 3]
-    if symbol:
-        stem_kws.extend(p for p in re.split(r"[^A-Za-z0-9]+", symbol) if len(p) >= 3)
-    rel_tests = _find_related_tests(root, list(dict.fromkeys(stem_kws)), limit=5)
+    stem_kws, module_hint = _extract_file_test_keywords(Path(rel), symbol)
+    rel_tests = _find_related_tests(root, stem_kws, module_hint=module_hint, limit=5)
     if rel_tests:
         out.append("\nRelated Tests:")
         out.extend(rel_tests)

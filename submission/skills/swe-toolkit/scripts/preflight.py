@@ -100,6 +100,8 @@ def _workspace_root() -> Path:
 
 
 def _normalize_argv(raw_argv: list[str]) -> list[str]:
+    if len(raw_argv) >= 2 and raw_argv[0] == "--" and raw_argv[1].startswith("-"):
+        raw_argv = raw_argv[1:]
     if len(raw_argv) == 1:
         item = raw_argv[0].strip()
         if item.startswith("{") and item.endswith("}"):
@@ -447,6 +449,297 @@ def _check_dangling_removed_imports(root: Path, rel: Path, new_src: str, new_tre
     return issues
 
 
+def _collect_scope_binding_kinds(
+    stmts: list[ast.stmt], *, skip_type_checking: bool = True
+) -> tuple[dict[str, str], set[str]]:
+    """Collect module-only `import X` bindings separately from all non-module bindings in a single scope."""
+    module_imports: dict[str, str] = {}
+    non_module_bindings: set[str] = set()
+
+    def _add_non_mod(target: ast.AST) -> None:
+        if isinstance(target, ast.Name):
+            non_module_bindings.add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for elt in target.elts:
+                _add_non_mod(elt)
+        elif isinstance(target, ast.Starred):
+            _add_non_mod(target.value)
+
+    def _scan_expr_walrus(expr: ast.AST | None) -> None:
+        if expr is None:
+            return
+        if isinstance(expr, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            return
+        if isinstance(expr, ast.NamedExpr) and isinstance(expr.target, ast.Name):
+            non_module_bindings.add(expr.target.id)
+        for child in ast.iter_child_nodes(expr):
+            _scan_expr_walrus(child)
+
+    def _walk_pattern(pat: ast.AST) -> None:
+        if isinstance(pat, ast.MatchAs) and pat.name:
+            non_module_bindings.add(pat.name)
+        elif isinstance(pat, ast.MatchStar) and pat.name:
+            non_module_bindings.add(pat.name)
+        elif isinstance(pat, ast.MatchMapping) and pat.rest:
+            non_module_bindings.add(pat.rest)
+        for child in ast.iter_child_nodes(pat):
+            _walk_pattern(child)
+
+    def _walk_stmts(body: list[ast.stmt]) -> None:
+        for node in body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name != "*":
+                        bound_name = alias.asname or alias.name.split(".")[0]
+                        mod_name = alias.name if alias.asname else alias.name.split(".")[0]
+                        module_imports[bound_name] = mod_name
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name != "*":
+                        non_module_bindings.add(alias.asname or alias.name)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                non_module_bindings.add(node.name)
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
+                non_module_bindings.update(node.names)
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    _add_non_mod(t)
+                _scan_expr_walrus(node.value)
+            elif isinstance(node, ast.AnnAssign):
+                if node.target is not None:
+                    _add_non_mod(node.target)
+                _scan_expr_walrus(node.value)
+            elif isinstance(node, ast.AugAssign):
+                _add_non_mod(node.target)
+                _scan_expr_walrus(node.value)
+            elif isinstance(node, (ast.For, ast.AsyncFor)):
+                _add_non_mod(node.target)
+                _scan_expr_walrus(node.iter)
+                _walk_stmts(node.body)
+                _walk_stmts(node.orelse)
+            elif isinstance(node, ast.While):
+                _scan_expr_walrus(node.test)
+                _walk_stmts(node.body)
+                _walk_stmts(node.orelse)
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    _scan_expr_walrus(item.context_expr)
+                    if item.optional_vars is not None:
+                        _add_non_mod(item.optional_vars)
+                _walk_stmts(node.body)
+            elif isinstance(node, ast.If):
+                if skip_type_checking and _is_type_checking_guard(node.test):
+                    _walk_stmts(node.orelse)
+                else:
+                    _scan_expr_walrus(node.test)
+                    _walk_stmts(node.body)
+                    _walk_stmts(node.orelse)
+            elif isinstance(node, ast.Try) or (hasattr(ast, "TryStar") and isinstance(node, ast.TryStar)):
+                _walk_stmts(node.body)
+                for h in node.handlers:
+                    if h.name:
+                        non_module_bindings.add(h.name)
+                    _walk_stmts(h.body)
+                _walk_stmts(node.orelse)
+                _walk_stmts(node.finalbody)
+            elif hasattr(ast, "Match") and isinstance(node, ast.Match):
+                _scan_expr_walrus(node.subject)
+                for case in node.cases:
+                    _walk_pattern(case.pattern)
+                    _scan_expr_walrus(case.guard)
+                    _walk_stmts(case.body)
+            else:
+                _scan_expr_walrus(node)
+
+    _walk_stmts(stmts)
+    strict_modules = {k: v for k, v in module_imports.items() if k not in non_module_bindings}
+    return strict_modules, non_module_bindings
+
+
+def _find_called_module_imports(tree: ast.Module) -> dict[tuple[str, str], list[tuple[int, str]]]:
+    """Find direct `X(...)` calls where `X` resolves strictly to a module bound via `import X`."""
+    ignored_nodes: set[int] = set()
+    postponed_annotations = any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "__future__"
+        and any(a.name == "annotations" for a in node.names)
+        for node in tree.body
+    )
+
+    def _mark_ignored(sub: ast.AST | None) -> None:
+        if sub is None:
+            return
+        for child in ast.walk(sub):
+            ignored_nodes.add(id(child))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and _is_type_checking_guard(node.test):
+            for s in node.body:
+                _mark_ignored(s)
+        elif postponed_annotations:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _mark_ignored(node.returns)
+                for a in (
+                    *node.args.posonlyargs,
+                    *node.args.args,
+                    *node.args.kwonlyargs,
+                    *([node.args.vararg] if node.args.vararg else []),
+                    *([node.args.kwarg] if node.args.kwarg else []),
+                ):
+                    _mark_ignored(a.annotation)
+            elif isinstance(node, ast.AnnAssign):
+                _mark_ignored(node.annotation)
+
+    hits: dict[tuple[str, str], list[tuple[int, str]]] = {}
+
+    def _resolve_strict_module(name: str, env_stack: list[tuple[dict[str, str], set[str]]]) -> str | None:
+        for strict_mods, non_mods in reversed(env_stack):
+            if name in non_mods:
+                return None
+            if name in strict_mods:
+                return strict_mods[name]
+        return None
+
+    def _scan(node: ast.AST, env_stack: list[tuple[dict[str, str], set[str]]], scope_label: str) -> None:
+        if id(node) in ignored_nodes:
+            return
+
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                _scan(dec, env_stack, scope_label)
+            for d in (*node.args.defaults, *(x for x in node.args.kw_defaults if x is not None)):
+                _scan(d, env_stack, scope_label)
+            if not postponed_annotations:
+                if node.returns:
+                    _scan(node.returns, env_stack, scope_label)
+                for a in (
+                    *node.args.posonlyargs,
+                    *node.args.args,
+                    *node.args.kwonlyargs,
+                    *([node.args.vararg] if node.args.vararg else []),
+                    *([node.args.kwarg] if node.args.kwarg else []),
+                ):
+                    if a.annotation:
+                        _scan(a.annotation, env_stack, scope_label)
+
+            fn_mods, fn_non_mods = _collect_scope_binding_kinds(node.body, skip_type_checking=True)
+            for a in (
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+                *([node.args.vararg] if node.args.vararg else []),
+                *([node.args.kwarg] if node.args.kwarg else []),
+            ):
+                fn_non_mods.add(a.arg)
+                fn_mods.pop(a.arg, None)
+            fn_scope = node.name if scope_label == "module" else f"{scope_label}.{node.name}"
+            new_stack = [*env_stack, (fn_mods, fn_non_mods)]
+            for stmt in node.body:
+                _scan(stmt, new_stack, fn_scope)
+            return
+
+        if isinstance(node, ast.ClassDef):
+            for dec in node.decorator_list:
+                _scan(dec, env_stack, scope_label)
+            for b in node.bases:
+                _scan(b, env_stack, scope_label)
+            for kw in node.keywords:
+                _scan(kw, env_stack, scope_label)
+            cls_mods, cls_non_mods = _collect_scope_binding_kinds(node.body, skip_type_checking=True)
+            cls_scope = node.name if scope_label == "module" else f"{scope_label}.{node.name}"
+            cls_stack = [*env_stack, (cls_mods, cls_non_mods)]
+            for stmt in node.body:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    _scan(stmt, env_stack, cls_scope)
+                else:
+                    _scan(stmt, cls_stack, cls_scope)
+            return
+
+        if isinstance(node, ast.Lambda):
+            lam_non_mods = {
+                a.arg
+                for a in (
+                    *node.args.posonlyargs,
+                    *node.args.args,
+                    *node.args.kwonlyargs,
+                    *([node.args.vararg] if node.args.vararg else []),
+                    *([node.args.kwarg] if node.args.kwarg else []),
+                )
+            }
+            for d in (*node.args.defaults, *(x for x in node.args.kw_defaults if x is not None)):
+                _scan(d, env_stack, scope_label)
+            _scan(node.body, [*env_stack, ({}, lam_non_mods)], scope_label)
+            return
+
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            comp_non_mods: set[str] = set()
+            comp_stack = [*env_stack, ({}, comp_non_mods)]
+            for gen in node.generators:
+                _scan(gen.iter, comp_stack, scope_label)
+                for sub_t in ast.walk(gen.target):
+                    if isinstance(sub_t, ast.Name) and isinstance(sub_t.ctx, ast.Store):
+                        comp_non_mods.add(sub_t.id)
+                for if_clause in gen.ifs:
+                    _scan(if_clause, comp_stack, scope_label)
+            if isinstance(node, ast.DictComp):
+                _scan(node.key, comp_stack, scope_label)
+                _scan(node.value, comp_stack, scope_label)
+            else:
+                _scan(node.elt, comp_stack, scope_label)
+            return
+
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and isinstance(node.func.ctx, ast.Load):
+                mod_name = _resolve_strict_module(node.func.id, env_stack)
+                if mod_name is not None:
+                    hits.setdefault((scope_label, node.func.id), []).append((node.lineno, mod_name))
+            else:
+                _scan(node.func, env_stack, scope_label)
+            for arg in node.args:
+                _scan(arg, env_stack, scope_label)
+            for kw in node.keywords:
+                _scan(kw.value, env_stack, scope_label)
+            return
+
+        for child in ast.iter_child_nodes(node):
+            _scan(child, env_stack, scope_label)
+
+    top_mods, top_non_mods = _collect_scope_binding_kinds(tree.body, skip_type_checking=True)
+    for top_stmt in tree.body:
+        _scan(top_stmt, [(top_mods, top_non_mods)], "module")
+    return hits
+
+
+def _check_called_module_imports(root: Path, rel: Path, new_tree: ast.Module) -> list[str]:
+    """Detect newly introduced `import X` followed by calling `X(...)` directly as a function."""
+    new_hits = _find_called_module_imports(new_tree)
+    if not new_hits:
+        return []
+
+    # Diff-aware filter: ignore any pre-existing callable-module pattern already present in HEAD
+    old_hits: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    old_res = _run_git(root, "show", f"HEAD:{rel.as_posix()}")
+    if old_res.returncode == 0 and old_res.stdout:
+        try:
+            old_tree = ast.parse(old_res.stdout, filename=str(rel))
+            old_hits = _find_called_module_imports(old_tree)
+        except SyntaxError:
+            pass
+
+    issues: list[str] = []
+    for (scope, name), entries in sorted(new_hits.items()):
+        if (scope, name) in old_hits:
+            continue
+        first_ln, mod_name = entries[0]
+        locs = ", ".join(f"L{ln}" for ln, _ in entries[:4])
+        issues.append(
+            f"Module '{name}' (bound by 'import {mod_name}') in {rel} is called directly as "
+            f"'{name}(...)' at {locs} ({scope}); modules are not callable "
+            f"(use 'from {mod_name} import {name}' or '{name}.{name}(...)')"
+        )
+    return issues
+
+
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description="Pre-submit workspace cleanup, syntax, import, and diff gate.")
@@ -524,6 +817,7 @@ def main(argv: list[str] | None = None) -> int:
             tree = ast.parse(src, filename=str(rel))
             compile(src, str(rel), "exec")
             errors.extend(_check_dangling_removed_imports(root, rel, src, tree))
+            errors.extend(_check_called_module_imports(root, rel, tree))
         except SyntaxError as exc:
             errors.append(f"SyntaxError in {rel}:L{exc.lineno}: {exc.msg}")
 
