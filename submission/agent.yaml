@@ -1,13 +1,11 @@
 name: swe_agent
 model: gemma-4-31b-it-qat-w4a16-ct
+description: Autonomous SWE agent using 5 native workspace tools with batched navigation, deep thinking, and bounded verification.
 instruction: !include prompts/system.md
 tools:
   - run_command
   - read_file
   - edit_file
-  - write_file
   - get_status
   - submit_patch
-skills:
-  - skills/swe-toolkit
 generate_content_config: !include configs/sampling.yaml

@@ -1,10 +1,13 @@
-# Participant evaluation configuration for Stage 1 inference.
-# Calibrated strictly for Kaggle's 12-hour (720m) global budget across ALL ~116-120 hidden tasks
-# (58 public + ~58-62 private evaluated together in one run, plus ~35-45m vLLM & Docker setup).
-# At max_time_minutes=5.75 (345s), even if >90% of tasks hit the cap the full 120-task run
-# still finishes safely under 12 hours, while providing 40-50 tool calls for complex tasks.
+# Participant evaluation configuration for Clean-5-Tools (tb=4096, max_out=8192, temp=0.2).
+# Calibrated for Kaggle's strict 12-hour (720m) global budget across ~116-120 hidden tasks
+# (public + private evaluated together in one run, plus ~50-65m vLLM & container setup):
+# - max_time_minutes=6.5 (390s): balances deep thinking (tb=4096) with <1% 12h timeout risk
+#   (even if 55% of tasks hit the cap: 120 * (0.45*3.0 + 0.55*6.5) + 60 = 651m < 720m).
+# - max_tool_calls=40: matches top 0.22 configs & submission_0.17; harness budget_warning fires at Call 30.
+# - timeout_seconds=120: handles heavy private-repo pytest runs while capping hang loss to <31% of task time.
+# - max_turns=80: matches top 0.22 configs (room for 40 tool calls + reasoning/nudges).
 evaluation:
-  timeout_seconds: 90
-  max_tool_calls: 50
-  max_time_minutes: 5.75
+  timeout_seconds: 120
+  max_tool_calls: 40
+  max_time_minutes: 6.5
   max_turns: 80

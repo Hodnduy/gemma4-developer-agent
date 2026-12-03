@@ -1,0 +1,9 @@
+# 2-GPU interactive Kaggle notebook dev profile (max_model_len=16384, compaction=11500).
+# Synced with production sampling.yaml (include_thoughts=true, thinking_budget=768).
+# max_output_tokens=4096 preserves headroom (11500 + 4096 = 15596 <= 16384).
+temperature: 0.2
+top_p: 0.95
+max_output_tokens: 4096
+thinking_config:
+  thinking_budget: 768
+  include_thoughts: true

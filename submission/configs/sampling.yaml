@@ -1,11 +1,12 @@
 # Official 4x L4 production sampling profile (max_model_len=32768, compaction=14336).
-# include_thoughts=true is REQUIRED for Gemma 4 31B to stay in-distribution (avoids
-# repeat loops & malformed tool arg keys) and lets ADK LlmEventSummarizer read thought
-# text during compaction instead of suffering blank amnesia.
-# thinking_budget=768 + max_output_tokens=4096 keeps turns compact (~15-20s) & safe.
+# Aligned with top 0.22 public configs and 129-task Gemma 4 31B ablations (#746250):
+# - thinking_budget=4096 + include_thoughts=true maximizes 31B reasoning on unfamiliar private repos.
+# - max_output_tokens=8192 prevents <|tool_call|> truncation after deep thinking while keeping
+#   generous context headroom (14336 + 8192 = 22528 <= 32768).
+# - temperature=0.2 + top_p=0.95 keeps native tool-calling syntax stable.
 temperature: 0.2
 top_p: 0.95
-max_output_tokens: 4096
+max_output_tokens: 8192
 thinking_config:
-  thinking_budget: 768
+  thinking_budget: 4096
   include_thoughts: true

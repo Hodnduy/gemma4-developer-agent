@@ -1,0 +1,9 @@
+# Kaggle 2-GPU interactive dev sampling profile for Slot #2 (max_model_len=16384, compaction=10240).
+# Mirrors production Slot #2 (temperature=0.3, thinking_budget=1280, max_output_tokens=4096) safely
+# within 16384-token context (10240 + 4096 = 14336 <= 16384).
+temperature: 0.3
+top_p: 0.95
+max_output_tokens: 4096
+thinking_config:
+  thinking_budget: 1280
+  include_thoughts: true

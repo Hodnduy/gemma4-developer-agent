@@ -1,0 +1,10 @@
+# A/B comparison profile for 2-GPU Kaggle dev notebook (max_model_len=16384):
+# Same as evaluation/profiles/sampling_2xgpu_dev.yaml except include_thoughts=true.
+# Package with:
+#   .venv/bin/python scripts/build_submission.py --sampling-override evaluation/profiles/sampling_2xgpu_dev_keep_thoughts.yaml -o submission_dev_2gpu_keep_thoughts.zip
+temperature: 0.2
+top_p: 0.95
+max_output_tokens: 4096
+thinking_config:
+  thinking_budget: 1024
+  include_thoughts: true

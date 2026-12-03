@@ -8,6 +8,13 @@ dependencies = [
     "pyyaml>=6.0.1",
     "rich>=13.7.0",
     "pydantic>=2.7.0",
+    "ipykernel>=6.29.0",
+    "datasets>=3.0.0",
+    "transformers>=4.40.0",
+    "pandas>=2.2.0",
+    "pyarrow>=15.0.0",
+    "tqdm>=4.66.0",
+    "torch>=2.15.0",
 ]
 
 [tool.uv]

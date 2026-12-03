@@ -1,0 +1,10 @@
+# A/B comparison profile for 4x L4 production (max_model_len=32768):
+# Same as submission/configs/sampling.yaml except include_thoughts=true.
+# Package with:
+#   .venv/bin/python scripts/build_submission.py --sampling-override evaluation/profiles/sampling_ab_keep_thoughts.yaml -o submission_ab_keep_thoughts.zip
+temperature: 0.2
+top_p: 0.95
+max_output_tokens: 4096
+thinking_config:
+  thinking_budget: 1024
+  include_thoughts: true

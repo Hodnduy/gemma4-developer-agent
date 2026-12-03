@@ -1,0 +1,259 @@
+{
+  "name": "dev_suite_16_subprocess_clean",
+  "count": 16,
+  "tasks": [
+    {
+      "instance_id": "fastapi_14873",
+      "repo": "fastapi/fastapi",
+      "bucket": "single_file_named",
+      "files_changed": 1,
+      "target_files": [
+        "fastapi/routing.py"
+      ],
+      "hunks": 2,
+      "lines_added": 11,
+      "lines_removed": 10,
+      "has_new_file": false,
+      "title": "🐛 Fix `on_startup` and `on_shutdown` parameters of `APIRouter`",
+      "note": "Fast-path routing bugfix; file/class named (kept)"
+    },
+    {
+      "instance_id": "fastapi_14479",
+      "repo": "fastapi/fastapi",
+      "bucket": "single_file_named",
+      "files_changed": 1,
+      "target_files": [
+        "fastapi/dependencies/utils.py"
+      ],
+      "hunks": 1,
+      "lines_added": 1,
+      "lines_removed": 1,
+      "has_new_file": false,
+      "title": "🚸 Improve error message for invalid query parameter type annotations",
+      "note": "Small 1-hunk error message fix; symbol named (kept)"
+    },
+    {
+      "instance_id": "fastapi_14786",
+      "repo": "fastapi/fastapi",
+      "bucket": "single_file_named",
+      "files_changed": 1,
+      "target_files": [
+        "fastapi/security/utils.py"
+      ],
+      "hunks": 1,
+      "lines_added": 1,
+      "lines_removed": 1,
+      "has_new_file": false,
+      "title": "🐛 Strip whitespaces from `Authorization` header credentials",
+      "note": "Strip whitespaces from Authorization header credentials (replaces fastapi_14297)"
+    },
+    {
+      "instance_id": "rich_3905",
+      "repo": "Textualize/rich",
+      "bucket": "single_file_named",
+      "files_changed": 1,
+      "target_files": [
+        "rich/progress.py"
+      ],
+      "hunks": 1,
+      "lines_added": 4,
+      "lines_removed": 3,
+      "has_new_file": false,
+      "title": "Update progress.py",
+      "note": "Explicitly mentions progress.py (kept)"
+    },
+    {
+      "instance_id": "fastapi_15588",
+      "repo": "fastapi/fastapi",
+      "bucket": "single_file_unnamed",
+      "files_changed": 1,
+      "target_files": [
+        "fastapi/sse.py"
+      ],
+      "hunks": 2,
+      "lines_added": 18,
+      "lines_removed": 5,
+      "has_new_file": false,
+      "title": "♻️ Validate Server Sent Event fields to avoid applications from sending broken data",
+      "note": "SSE validation (kept; prior failure reference)"
+    },
+    {
+      "instance_id": "fastapi_15589",
+      "repo": "fastapi/fastapi",
+      "bucket": "single_file_unnamed",
+      "files_changed": 1,
+      "target_files": [
+        "fastapi/dependencies/utils.py"
+      ],
+      "hunks": 1,
+      "lines_added": 4,
+      "lines_removed": 0,
+      "has_new_file": false,
+      "title": "♻️ Do not accept underscore headers when using `convert_underscores=True` (the default)",
+      "note": "Header underscore handling with convert_underscores=True (replaces requests_7502)"
+    },
+    {
+      "instance_id": "rich_4077",
+      "repo": "Textualize/rich",
+      "bucket": "single_file_unnamed",
+      "files_changed": 1,
+      "target_files": [
+        "rich/file_proxy.py"
+      ],
+      "hunks": 1,
+      "lines_added": 3,
+      "lines_removed": 0,
+      "has_new_file": false,
+      "title": "proxy isatty",
+      "note": "FileProxy isatty fix (kept)"
+    },
+    {
+      "instance_id": "rich_4006",
+      "repo": "Textualize/rich",
+      "bucket": "single_file_unnamed",
+      "files_changed": 1,
+      "target_files": [
+        "rich/cells.py"
+      ],
+      "hunks": 2,
+      "lines_added": 33,
+      "lines_removed": 12,
+      "has_new_file": false,
+      "title": "fix for infinite loop in split_graphemes",
+      "note": "2-hunk infinite loop fix in cells.py (kept)"
+    },
+    {
+      "instance_id": "fastapi_15661",
+      "repo": "fastapi/fastapi",
+      "bucket": "new_file_feature",
+      "files_changed": 1,
+      "target_files": [
+        "scripts/prepare_release.py"
+      ],
+      "hunks": 1,
+      "lines_added": 216,
+      "lines_removed": 0,
+      "has_new_file": true,
+      "title": "👷 Automate release preparation",
+      "note": "New CLI script scripts/prepare_release.py (kept; prior failure reference)"
+    },
+    {
+      "instance_id": "fastapi_15280",
+      "repo": "fastapi/fastapi",
+      "bucket": "new_file_feature",
+      "files_changed": 2,
+      "target_files": [
+        "docs_src/vibe/tutorial001_py310.py",
+        "fastapi/applications.py"
+      ],
+      "hunks": 3,
+      "lines_added": 71,
+      "lines_removed": 1,
+      "has_new_file": true,
+      "title": "✨ Add support for `@app.vibe()`",
+      "note": "New feature @app.vibe() + docs_src tutorial (kept)"
+    },
+    {
+      "instance_id": "fastapi_15785",
+      "repo": "fastapi/fastapi",
+      "bucket": "new_file_feature",
+      "files_changed": 2,
+      "target_files": [
+        "fastapi/openapi/utils.py",
+        "fastapi/routing.py"
+      ],
+      "hunks": 6,
+      "lines_added": 66,
+      "lines_removed": 15,
+      "has_new_file": false,
+      "title": "✨ Add `iter_route_contexts()` for advanced use cases that used to use `router.routes` (e.g. Jupyverse)",
+      "note": "New API iter_route_contexts() across routing & openapi (replaces fastapi_14978)"
+    },
+    {
+      "instance_id": "fastapi_14794",
+      "repo": "fastapi/fastapi",
+      "bucket": "new_file_feature",
+      "files_changed": 1,
+      "target_files": [
+        "fastapi/dependencies/utils.py"
+      ],
+      "hunks": 2,
+      "lines_added": 3,
+      "lines_removed": 2,
+      "has_new_file": false,
+      "title": "✨ Allow `Response` type hint as dependency annotation",
+      "note": "New dependency annotation feature with standalone test_response_dependency.py (replaces fastapi_13713 which required dirty_equals)"
+    },
+    {
+      "instance_id": "fastapi_14306",
+      "repo": "fastapi/fastapi",
+      "bucket": "multi_file_complex",
+      "files_changed": 2,
+      "target_files": [
+        "fastapi/exceptions.py",
+        "fastapi/routing.py"
+      ],
+      "hunks": 12,
+      "lines_added": 121,
+      "lines_removed": 16,
+      "has_new_file": false,
+      "title": "🚸  Improve tracebacks by adding endpoint metadata",
+      "note": "Endpoint metadata in validation error tracebacks across 2 files (replaces requests_7505)"
+    },
+    {
+      "instance_id": "rich_4070",
+      "repo": "Textualize/rich",
+      "bucket": "multi_file_complex",
+      "files_changed": 9,
+      "target_files": [
+        "rich/_emoji_replace.py",
+        "rich/console.py",
+        "rich/emoji.py",
+        "rich/logging.py",
+        "rich/protocol.py",
+        "rich/repr.py",
+        "rich/segment.py",
+        "rich/syntax.py",
+        "rich/theme.py"
+      ],
+      "hunks": 33,
+      "lines_added": 71,
+      "lines_removed": 57,
+      "has_new_file": false,
+      "title": "perf: reduce Console and RichHandler import time by deferring unused imports",
+      "note": "Import deferral across 9 files (kept; prior failure reference)"
+    },
+    {
+      "instance_id": "rich_3934",
+      "repo": "Textualize/rich",
+      "bucket": "multi_file_complex",
+      "files_changed": 2,
+      "target_files": [
+        "rich/live.py",
+        "rich/live_render.py"
+      ],
+      "hunks": 3,
+      "lines_added": 17,
+      "lines_removed": 3,
+      "has_new_file": false,
+      "title": "empty live",
+      "note": "Cross-file Live/LiveRender fix (kept)"
+    },
+    {
+      "instance_id": "rich_3938",
+      "repo": "Textualize/rich",
+      "bucket": "multi_file_complex",
+      "files_changed": 2,
+      "target_files": [
+        "rich/console.py",
+        "rich/segment.py"
+      ],
+      "hunks": 2,
+      "lines_added": 40,
+      "lines_removed": 5,
+      "has_new_file": false,
+      "title": "fix background style with soft wrap",
+      "note": "Background style with soft wrap across console & segment (replaces httpx_3672)"
+    }
+  ]
+}
