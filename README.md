@@ -1,186 +1,138 @@
-# Google - The Gemma 4 Developer Agent Competition
+# Autonomous SWE Coding Agent — Google Gemma 4 Developer Agent Competition
 
-A competitive autonomous software engineering agent built with Google ADK and Gemma 4 models to independently navigate codebases, diagnose issues, and draft bug-fixing patches on SWE-Bench style benchmarks.
-
----
-
-## 📌 Executive Summary & Key Highlights
-
-- **Objective:** Build an autonomous SWE agent using post-trained / LoRA fine-tuned **Gemma 4** models that operates on real codebases to resolve GitHub issues.
-- **Evaluation Metric:** PASS/FAIL resolution rate (similar to [SWE-Bench](https://www.swebench.com/SWE-bench/)). Patches are applied to target repositories and evaluated against test suites (`pytest`).
-- **Compute Environment:** 4x NVIDIA L4 GPUs (96 GB VRAM total), hermetic offline execution (No Internet).
-- **Time Limits:** Total budget of **12 hours** to submit patches for all benchmark tasks (inclusive of sandbox setup, excluding verification).
-- **Architecture:** Built on top of **Google ADK (Agent Development Kit)** and evaluated via the `swegemma` harness (`adk-submission` + `adk-eval-core`).
+> **TL;DR:** Designed and iterated a declarative single-agent software engineering system on **`gemma-4-31b-it-qat-w4a16-ct`** (**Google ADK** + **vLLM**) to autonomously diagnose and patch real-world Python repository issues under strict offline hardware and time budgets (**4× NVIDIA L4**, 32k context, 12h cap across ~120 hidden tasks).
+>
+> Our final **Clean-5-Tools** architecture (`submission/`, `final A`) achieved **0.18 on the Kaggle Private Leaderboard** (**Silver-medal / Top ~4.2% score tier**, Ranks `#44–#305` out of **7,238 teams**), with `final B` (`temperature=0.4`) achieving **0.17 Private LB** (Bronze/Silver score tier). Due to extreme Public-to-Private leaderboard shake-up, our two selected submissions scored **0.15** and **0.13** officially.
 
 ---
 
-## 📊 Dataset & Benchmark Details
+## 🏆 Results & Verified Private Leaderboard Proof
 
-The benchmark evaluates agents on solving real-world Python bug fixes and feature requests. To assist in large repository navigation and semantic retrieval without internet access, rich AST code graphs and pre-computed embeddings are provided.
+Every submission ran end-to-end across **~120 hidden private-repository tasks** (~58 Public + ~58–62 Private) in a single 12-hour offline Docker + 4×L4 vLLM session (no post-deadline re-run).
 
-### Dataset Overview & Splits
-- **Public Dev / Training Set:** **129 tasks** across 4 major open-source Python repositories:
-  - `fastapi/fastapi`
-  - `encode/httpx`
-  - `psf/requests`
-  - `Textualize/rich`
-- **Hidden Test Set:** ~**120 tasks** (evenly split between Public and Private Leaderboard), curated from a set of private repositories.
-- **Verification Pipeline:**
-  - *Fail-to-Pass:* Baseline reproducer (`test_patch`) on `base_commit` must fail.
-  - *Pass-to-Pass:* Solution (`patch`) + `test_patch` must pass all test suites.
-  - *Frontier Model Solvability:* Verified that a frontier model can solve or come within 1 test case of solving each task.
+| Submission | Architecture & Key Config | Public LB (58 tasks) | **Private LB (~60 tasks)** | Selected? | Key Takeaway |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **`final A` (`submission/`)** | **Clean-5-Tools** (no `write_file`, no `skills`, no graph) · `tb=4096`, `max_out=8192`, `temp=0.2` · `40c / 6.5m / 120s / 80t` | `0.15` | **`0.18`** *(Silver tier, #44–#305 / 7,238)* | No | **Best overall generalization** (`0.165` avg across ~120 tasks); zero hangs/schema loops |
+| **`final B`** | Same **Clean-5-Tools** · `temp=0.4` · `40c / 6.5m / 120s / 80t` | `0.12` | **`0.17`** *(Bronze/Silver tier)* | No | Confirmed `temp=0.4` resilience on unseen private repos despite noisy Public draw |
+| **`final C v2`** | 6-Tools (+`write_file`) · `temp=0.2` · tightened to `30c / 6.0m / 90s` | `0.15` | `0.15` | **Yes** | Safer runtime, but cutting `40 -> 30` calls & re-adding `write_file` hurt hard Private tasks |
+| **`final C`** | 6-Tools (+`write_file`) · `temp=0.2` · `40c / 7.5m / 180s` | *Timeout* | *Timeout* | — | Empirically mapped the 12h wall-clock ceiling (`6.5m / 120s` fits; `7.5m / 180s` exceeds 12h) |
+| **`v0.17` baseline** | 6-Tools + optional `skills` · `tb=768`, `max_out=4096` · `40c / 6.5m / 90s` | `0.17` | `0.13` | **Yes** | Shallow thinking (`tb=768`) generalized worse on unfamiliar Private repositories |
 
-### Dataset Assets & Schema
+![Kaggle My Submissions Proof showing Private 0.18 (final A), 0.17 (final B), and 0.15 (final C v2)](./proof.png)
 
-| Asset / File | Description & Schema |
-| :--- | :--- |
-| **`tasks.jsonl`** | 129 development tasks. Each JSON record contains:<br>• `instance_id`: Unique ID (e.g. `fastapi_11194`, `rich_3454`).<br>• `repo`: Source repository (`owner/repo`).<br>• `base_commit`: 40-char commit SHA before the fix.<br>• `problem_statement`: Bug report / issue description provided as agent prompt.<br>• `hints_text`: Maintainer comments / discussions (optional).<br>• `patch`: Reference unified git diff fix (omitted in test set).<br>• `test_patch`: Verification test diff executed during Phase 2 grading.<br>• `created_at`: ISO-8601 timestamp. |
-| **`snapshots/`** | 129 tarballs (`<instance_id>.tgz`) containing full git working trees frozen at `base_commit` with forward history stripped. |
-| **`graphs/`** | 256 JSON AST call/dependency graphs (129 `<instance_id>.json` + 127 `<repo>_<commit>.json`).<br>Powers `get_code_neighbors` & `get_code_subgraph`:<br>• `nodes`: List of symbols with `id`, `name`, and full source `text`.<br>• `edges`: Directed relationships (`source`, `target`, `type="calls"`, `key`). |
-| **`embeddings/`** | 256 compressed `.npz` archives with 256-dim float32 vectors (`embedding_[0-255]`) per AST symbol. Powers `search_similar_code`. |
-| **`wheels/`** | 124 offline Python wheels mounted at `/wheels/` for internet-free editable dependency installation. |
-| **`docker/`** | Sandbox build files (`Dockerfile.sandbox`, `Dockerfile.public`) with Python 3.13 and compatibility shims (`imp.py`, `telnetlib.py`). |
-| **`sandbox/setup.py`** | Container init script: resolves offline wheels, runs `pip install --no-index --find-links=/wheels -e .`, and commits a clean baseline Git commit. |
-| **`submission.parquet`** | Evaluation output: `id` (matches `instance_id`) and `prediction` (unified git diff or `NO_PATCH`). |
+> [!NOTE]
+> **Context on Leaderboard Variance & Selection:** Across all **7,238 teams**, the preliminary Private LB cutoffs sat at **Gold `0.20`** (`#24`), **Silver `0.17–0.18`** (`#44–#361`), and **Bronze `0.17`** (`#723`), with legitimate top agents maxing out at `0.22` (`#2–#4`). Public-to-Private rank correlation for Public `>= 0.20` was only `0.11` (22 teams at Public `0.24–0.25` dropped to a median Private rank of `#2,132`). While Public-LB noise led us to select `final C v2` + `v0.17` (`0.15` official) instead of `final A` + `final B`, **both Clean-5-Tools runs (`0.18` and `0.17`) decisively outperformed every other architecture on the unseen Private split**.
 
 ---
 
-## 🔒 Hidden Test Set & Private Evaluation Mechanics
+## 🏗️ Final Architecture (`submission/` — `final A`, 0.18 Private LB)
 
-Summary of official competition pages and Kaggle Staff / Host clarifications from the competition discussion board (verified as of November 2026).
+The production submission in [`submission/`](./submission/) is a minimal, declarative **Google ADK** single-agent package (**4 files, ~7.3 KB total**) compiled safely by `adk-submission` with zero custom skill scripts, zero graph tools, and zero sub-agent handoff overhead.
 
-### Execution & Final Scoring Lifecycle (No Post-Deadline Re-run)
-- **Public & Private Run Together at Submission Time:** Every submission is evaluated on **all ~120 hidden tasks (both public and private splits) in the same 12-hour run** — inclusive of vLLM server startup and sandbox setup, excluding patch verification time ([Ryan Holbrook, #745805](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/745805)).
-- **No Separate Re-run After Deadline:** Hosts intentionally evaluate the full test set on every submission so that any submission receiving a Public LB score is guaranteed to have completed cleanly on the Private split too, avoiding silent private-only crashes after deadline ([Ryan Holbrook, #746008](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/746008)).
-- **Final Selection & Tie-Breaking:** After the Final Submission Deadline (December 2, 2026), Kaggle unlocks the pre-computed Private LB scores and takes the **better of up to 2 selected Final Submissions** ([Elan Markowitz, #752220](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/752220)). Ties are broken by **earlier submission timestamp** ([Ryan Holbrook, #760126](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/760126)). The same private scoring and tie-breaking rules apply to the **$10,000 Small Model Bonus** (Gemma E2B / E4B) ([Elan Markowitz, #751104](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/751104)).
-- **Single-Run Variance (No Deterministic / Multi-Run Averaging):** Each submission is scored from a single execution; hosts noted deterministic inference would not eliminate score variance across near-identical submissions ([Ryan Holbrook, #760126](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/760126)). Community measurements on identical bundles observed a single-run Public LB standard deviation of ~1.43–1.78 tasks (see [gemma-4-lb-58-tasks-bronze-is-a-124-team-tie.ipynb](./gemma-4-lb-58-tasks-bronze-is-a-124-team-tie.ipynb)).
+```mermaid
+flowchart LR
+    subgraph Sub["submission/ (Declarative ADK Bundle — 4 Files)"]
+        A["agent.yaml<br/>(gemma-4-31b-it-qat-w4a16-ct)"]
+        S["configs/sampling.yaml<br/>(temp=0.2, tb=4096, out=8192)"]
+        E["eval_config.yaml<br/>(40 calls, 6.5m, 120s, 80 turns)"]
+        P["prompts/system.md<br/>(Pinned Spec + Anti-Compaction)"]
+    end
 
-### Scope, Size & Codebase Characteristics (Public vs. Private Test)
-Public and private test tasks are two halves of the same curated hidden test set, built with identical task schema, graph/embedding generation, and verification pipelines:
+    subgraph Runtime["4x L4 vLLM Server (32k Context, Compaction @ 14,336)"]
+        LLM["Gemma 4 31B W4A16<br/>(include_thoughts=true)"]
+    end
 
-| Aspect | Verified Details | Source |
-| :--- | :--- | :--- |
-| **Task Count & Split** | ~120 tasks total, evenly divided 50/50. Observed 2-decimal truncated Public LB scores uniquely identify **58 public tasks** (~0.0172/task), implying **~58–62 private tasks**. | Data page, [#743506](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/743506) |
-| **Repositories** | Drawn exclusively from **non-public private repositories**. **Zero overlap** with the 4 public dev repos (`fastapi`, `rich`, `requests`, `httpx`). | [#744951](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/744951), [#747248](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/747248) |
-| **Language & Diversity** | Real-world **Python** bug fixes and feature requests across *"a variety of repos of varying sizes and domains"*; task counts are uneven across repos. | Data page, [#748428](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/748428) |
-| **`async def` Usage** | **0 private repo tasks** touch `async def` functions; `async def` makes up **≤1.8%** of all functions across the private repos (very different from `fastapi`/`httpx` in dev). | [Elan Markowitz, #745998](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/745998) |
-| **Task Quality & Gold Patch** | Reviewed and edited much more thoroughly than dev tasks to remove impossible/underspecified cases. **100% of test tasks pass verification with the gold patch** (fail before, pass after). | [#743817](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/743817), [#747248](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/747248), [#748428](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/748428) |
-| **Difficulty Filter** | Filtered using a strong commercial frontier model with a simple config, keeping only tasks it solved or missed by at most 1 assertion (verified solvable from the given prompt). | [#743817](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/743817), [#748428](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/748428) |
-| **Sandbox & Scorer** | Same Docker sandbox as dev with repo-specific offline `wheels/` (no network timeout delay during setup). Package & test dependencies are pre-installed and importable in-place; agents can run `pytest`. Scorer runs `pytest` with a **300s per-task timeout** (gold patches finish well within this). `eval_config.yaml` affects agent execution only, not scoring. | [Ryan Holbrook, #748428](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/748428) |
+    subgraph Sandbox["Offline Docker Sandbox (/workspace)"]
+        T["5 Native Tools:<br/>run_command | read_file | edit_file<br/>get_status (free) | submit_patch (free)"]
+        V["Hermetic Pytest & Unified Git Diff"]
+    end
 
-### Undisclosed Details (Unanswered in Discussions)
-- **Task-Level vs. Repo-Level Public/Private Split:** Hosts have not confirmed whether public and private splits share the same private repositories (random task split) or separate repositories ([#752017](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/752017)). A repo-level split would increase public-to-private domain shift and shake-up.
-- **Specific Repository Metadata:** Repository names, total repo count, specific application domains, and any non-Python auxiliary code ratio have not been disclosed ([#745796](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/745796), [#755391](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/755391)).
-- **Prompt Origin Ratio:** Breakdown of `problem_statement` coming from GitHub issues vs. PR descriptions is undisclosed ([#753499](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/753499)).
-- **Per-Submission Telemetry:** Failure/timeout counts on hidden tasks are intentionally withheld to prevent probing ([#745805](https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/745805)).
-
-> [!TIP]
-> **Engineering & Submission Takeaways:**
-> 1. **Budget for ~120 tasks, not ~60:** Every 12-hour submission processes both public and private splits (plus vLLM startup & sandbox setup).
-> 2. **Avoid overfitting to dev repos / async code:** None of the 4 dev repos appear in test, and private test tasks do not involve `async def`. Favor general Python repo-navigation and `pytest` debugging skills/LoRA data.
-> 3. **Always use both Final Submission slots:** There is zero downside (best private score wins), and using 2 strong/diverse runs hedges against single-run stochastic variance on ~58–62 private tasks.
-
----
-
-## 🏗️ Submission Architecture & Contract
-
-Submissions are packaged as a `submission.zip` containing a declarative ADK configuration (`agent.yaml`), prompts, custom tools/skills, and optional PEFT LoRA adapters.
-
-```text
-submission.zip
-├── agent.yaml                  # REQUIRED: Root agent declarative config
-├── configs/
-│   └── sampling.yaml           # Generation parameters loaded via !include
-├── prompts/
-│   ├── system.md               # System instructions loaded via !include
-│   └── analyzer.md
-├── sub_agents/
-│   └── code_analyzer.yaml      # Sub-agent or AgentTool YAML definitions
-├── adapters/                   # Optional: PEFT LoRA adapters (.safetensors)
-│   ├── main_lora/
-│   │   ├── adapter_config.json
-│   │   └── adapter_model.safetensors
-│   └── tool_lora/
-│       ├── adapter_config.json
-│       └── adapter_model.safetensors
-└── skills/                     # Optional: Custom ADK Skill directories
-    └── repo_navigation/
-        ├── SKILL.md            # Manifest with YAML frontmatter
-        ├── scripts/            # Scripts executed inside sandbox (/workspace)
-        └── resources/          # Domain knowledge markdown files
+    A --> S & E & P
+    Sub --> LLM
+    LLM <-->|"Batched git grep / sed slices<br/>One-Strike heredoc fallback"| T
+    T --> V
 ```
 
-> [!IMPORTANT]
-> - **Declarative Validation:** Python code is compiled via `adk-submission` into ADK runners without arbitrary `importlib` execution.
-> - **!include Tag:** Paths must be relative to the file using `!include`. Path traversal (`../` or symlinks) outside submission root is strictly disallowed.
+### Key Production Parameters
 
----
-
-## 🤖 Models & Adapter Rules
-
-### Supported Base Models
-Submissions must strictly use one of the supported Gemma 4 quantized variants:
-- `gemma-4-31b-it-qat-w4a16-ct`
-- `gemma-4-12b-it-qat-w4a16-ct`
-- `gemma-4-e4b-it-qat-w4a16-ct` *(Eligible for Small Model Bonus)*
-- `gemma-4-e2b-it-qat-w4a16-ct` *(Eligible for Small Model Bonus)*
-
-### Single-Model & LoRA Constraint
-- **Single Base Model Rule:** Every agent and subagent within a submission **must** use the identical base model. Mixing base models is not permitted.
-- **Multi-Adapter Support:** Different LoRA adapters can be mapped to different sub-agents or tools (e.g., `main_lora` for root coder, `tool_lora` for analyzer agent). Adapters must be in PEFT `.safetensors` format under `adapters/<adapter_name>/`.
-
----
-
-## 🛠️ Built-in Harness Tools Reference
-
-Agents interact with the repository (`/workspace`) inside a secure Docker sandbox via the following 9 harness tools:
-
-| Category | Tool | Signature & Description |
+| File | Settings | Rationale |
 | :--- | :--- | :--- |
-| **Workspace / Shell** | `run_command` | `(command: str) -> str`<br>Executes bash command in `/bin/bash -c` inside `/workspace`. |
-| | `submit_patch` | `() -> str`<br>Stages untracked files (`git add -N .`) and captures `git diff HEAD` from `/workspace`. |
-| | `get_status` | `() -> str`<br>Returns current live budget consumption and patch status. |
-| **File Operations** | `read_file` | `(filepath: str, start_line: int \| None, end_line: int \| None) -> str`<br>Reads file with 1-indexed inclusive line slicing. |
-| | `edit_file` | `(filepath: str, old_string: str, new_string: str, allow_multiple: bool = False) -> str`<br>Performs safe string replacement in existing non-empty file. |
-| | `write_file` | `(filepath: str, content: str) -> str`<br>Creates or overwrites a file (auto-creates directories via `mkdir -p`). |
-| **Code Intelligence** | `get_code_neighbors` | `(node: str, edge_type: str \| None, max_neighbors: int = 50) -> str`<br>Finds incoming/outgoing neighbors of a symbol in the call/dependency graph. |
-| | `search_similar_code` | `(query: str, k: int = 10) -> str`<br>Retrieves top-k graph nodes by cosine similarity from pre-computed embeddings. |
-| | `get_code_subgraph` | `(nodes: list[str]) -> str`<br>Extracts induced subgraph (interconnecting edges) for symbol list. |
+| [`submission/agent.yaml`](./submission/agent.yaml) | **5 core tools**: `run_command`, `read_file`, `edit_file`, `get_status`, `submit_patch` | Removes `write_file` (84% error rate), 3 graph tools (empty hits), and `skills` (vLLM parser hang) |
+| [`submission/configs/sampling.yaml`](./submission/configs/sampling.yaml) | `temperature: 0.2`, `top_p: 0.95`, `thinking_budget: 4096`, `max_output_tokens: 8192`, `include_thoughts: true` | Maximizes deep root-cause reasoning on unseen private repos while keeping `14,336 + 8,192 <= 32,768` headroom (zero `MAX_TOKENS` truncations) |
+| [`submission/eval_config.yaml`](./submission/eval_config.yaml) | `max_tool_calls: 40`, `max_time_minutes: 6.5`, `timeout_seconds: 120`, `max_turns: 80` | Covers 94% of resolved local call budgets and 100% of durations while fitting cleanly inside the 12h Kaggle cap |
+| [`submission/prompts/system.md`](./submission/prompts/system.md) | 5,460 chars (50 lines), verbatim `{problem_description}` + `{hints?}` pinned at bottom | Survives ADK context compaction; enforces edit-by-Call-10, `sed`-batched slicing, and single-word `Done` exit |
 
 ---
 
-## 🗓️ Competition Timeline
+## 🔬 Systematic Ablations: Why Simple Beat Complex
 
-| Milestone | Date (11:59 PM UTC) |
-| :--- | :--- |
-| **Competition Launch** | September 23, 2026 |
-| **Research Paper Submission Deadline (Optional)** | November 12, 2026 |
-| **Entry & Team Merger Deadline** | November 25, 2026 |
-| **Final Submission Deadline** | December 2, 2026 |
+Before converging on **Clean-5-Tools**, we benchmarked four major agentic paradigms across **100+ local ATIF execution traces** (`dev_suite_16`, `dev_suite_32`, `fast_8`) and live Kaggle submissions:
+
+| Paradigm Explored | Local / LB Outcome | Root Cause of Failure Under 32k Context & 12h Cap |
+| :--- | :--- | :--- |
+| **AST Code-Graph & Semantic Retrieval** | `0/6` local (`agentGraph`) · `0.00` LB | Semantic lookup frequently returned empty results; extra graph outputs accelerated ADK compaction (`14,336` tokens) and delayed first edits. |
+| **Multi-Agent (`SequentialAgent` / Analyzer)** | `4/16` local (`6` empty patches) | Context loss across agent transfers and duplicated exploration consumed budget before writing source code. |
+| **PEFT LoRA Fine-Tuning** ([notebook](./gemma-4-developer-agent_withLORA.ipynb)) | `11/32` vs `14/32` base | SFT trajectories caused thinking collapse (`thoughts=0`) and repetitive tool loops under quantized W4A16 serving. |
+| **Custom ADK Skills (`run_skill_script`)** | `0.01` LB (`1/58`) | Triggered a fatal `vllm 0.19.1` `_parse_gemma4_array` infinite loop on unquoted `]` in array arguments (`args: list[str]`), freezing the inference server mid-run. |
+| **Clean-5-Tools Single Agent (`submission/`)** | **`4/8` (`fast_8`, 224.2s avg)** · **`0.18` Private LB** | Zero vLLM freezes, zero `FileWriteError`, zero `MAX_TOKENS`, fastest mean task duration across all suites (projected `533m / 720m`). |
 
 ---
 
-## 🏆 Prize Structure ($110,000 Total)
+## 🛠️ Root-Cause Debugging from 100+ Execution Traces
 
-- **Main Track ($65,000):**
-  - 🥇 1st Place: $37,000
-  - 🥈 2nd Place: $18,000
-  - 🥉 3rd Place: $10,000
-- **Research Paper Track ($35,000):** Focus on parameter-efficient fine-tuning, RL, code comprehension, and graph reasoning.
-- **Small Model Bonus ($10,000):** Dedicated to highest-ranking submission using `gemma-4-e2b` or `gemma-4-e4b`.
+Quantitative auditing of ATIF JSON trajectories uncovered five concrete serving and harness bottlenecks that drove the final design:
+
+1. **Eliminated `write_file` Path-Traversal & Schema Loops (`43/51` calls failed):** Across 96 historical traces, **84.3% (`43/51`)** of `write_file` invocations threw `FileWriteError` attempting to write scratch scripts to `/tmp/`, another `7.8%` illegally edited `tests/`, and `5.9%` dropped required `filepath` parameters — while **0/33 resolved tasks** ever needed `write_file`. Dropping `write_file` and using `run_command` heredocs (`cat << 'EOF'`) for new files reduced `write_file` errors to **0** (with **0 malformed keys** on `run_command` across all traces).
+2. **Mitigated vLLM `read_file` Key-Quoting Bug (`start_line"`):** When Gemma 4 passed `start_line`/`end_line`, vLLM's `gemma4` tool parser occasionally emitted malformed keys like `'start_line"'`, causing `read_file` to silently return `status: ok` with lines `1–150` and trigger cascading in-context retries (up to 22 reads and 2× compaction in a single task). Instructing batched `nl -ba <file> | sed -n 'START,ENDp'` via `run_command` for files `>150` lines reduced `read_file` anomalies to **`0/8` tasks** on `fast_8`.
+3. **One-Strike `edit_file` Recovery:** Double-JSON-encoded tool outputs (`\0`, `"""`) and colon-splitting on Python type annotations (`mandatory input parameters are not present`) caused up to 15× retry loops. Enforcing a strict One-Strike fallback to quoted Python heredocs (`python3 - << 'EOF'` asserting exact single-match before writing) cut edit schema errors sharply (`7/8` tasks on `fast_8` had **0 schema errors**).
+4. **Compaction-Resistant Prompting & Time-to-First-Edit:** Across all 96 local traces, passing runs landed their first edit **~80–90 seconds earlier** and issued **half as many reads** as failing runs. Pinning `{problem_description}` + `{hints?}` at the end of `system.md`, making pre-edit repro scripts optional, and capping exploration at Call 20 / 4.0m lowered mean `fast_8` duration to **224.2s/task** (fastest across all experiments).
+5. **Strict Static Packaging & Validation ([`scripts/build_submission.py`](./scripts/build_submission.py)):** Built a pre-submit validator checking ADK `!include` resolution, allowed extensions, unescaped `{var}` template hazards, repo-name leak prevention, and 12h budget safety before zipping.
 
 ---
 
 ## 📁 Repository Structure
 
 ```text
-├── submission/             # Agent definition (agent.yaml, prompts, configs, sub_agents)
-├── training/               # Fine-tuning scripts (SFT, RL, LoRA training)
-├── evaluation/             # Local benchmark evaluation scripts & harness runners
-├── data/
-│   ├── raw/                # Raw SWE issues / benchmarks
-│   └── sft/                # Processed trajectory & instruction-tuning datasets
-├── tasks.jsonl             # 129 benchmark evaluation tasks (instances)
-├── HARNESS_README.md       # Detailed technical reference for the swegemma harness
-└── README.md               # Overview, dataset specifications & quick-start guide
+├── submission/                         # Final Plan A agent (0.18 Private LB — Clean-5-Tools)
+│   ├── agent.yaml                      # Root ADK declarative agent (5 native tools)
+│   ├── configs/sampling.yaml           # Production 4x L4 sampling (temp=0.2, tb=4096, out=8192)
+│   ├── eval_config.yaml                # 12h-calibrated budgets (40c, 6.5m, 120s, 80t)
+│   └── prompts/system.md               # Compaction-proof workflow & pinned specification
+├── evaluation/                         # Local benchmark harness, suites & slot comparison
+│   ├── kaggle_eval_runner.py           # Interactive Kaggle / subprocess evaluation runner
+│   ├── dev_suite_{4,8,16,32}*.{json,txt} # Stratified subprocess-clean dev suites
+│   ├── compare_slots.py                # Monte Carlo Slot #1 vs Slot #2 Private LB estimator
+│   ├── profiles/                       # 2x-GPU dev & A/B sampling override profiles
+│   └── verify_phase0.py                # Unit tests for submission contract & packaging
+├── scripts/
+│   └── build_submission.py             # Static validator & clean submission.zip packager
+├── gemma-4-developer-agent.ipynb       # End-to-end Kaggle inference & evaluation notebook
+├── gemma-4-developer-agent_withLORA.ipynb # LoRA fine-tuning & ablation experiment notebook
+├── HARNESS_README.md                   # Complete technical reference for swegemma & ADK
+├── proof.png                           # Verified Kaggle Private & Public LB screenshot
+└── pyproject.toml                      # Python environment & project metadata
 ```
+
+---
+
+## 🚀 Quickstart: Validate & Package
+
+Validate [`submission/`](./submission/) statically and package a clean competition-ready `submission.zip` (with `agent.yaml` at archive root and zero OS metadata):
+
+```bash
+# Static validation only (checks YAML schema, !include paths, ADK placeholders, extensions)
+python3 scripts/build_submission.py -s submission --check-only
+
+# Build verified submission.zip
+python3 scripts/build_submission.py -s submission -o submission.zip
+```
+
+For full harness internals (`swegemma`, `adk-submission`, two-container verification lifecycle, and tool JSON schemas), see [`HARNESS_README.md`](./HARNESS_README.md).
+
+---
+
+## 💡 Key Lessons Learned
+
+1. **Harness & Parser Hygiene > Architectural Complexity:** Under a 32k context window with fixed compaction and strict wall-clock limits, eliminating tool-parser failure modes and context bloat yielded far higher gains than Graph-RAG, Multi-Agent orchestration, or small-scale LoRA fine-tuning.
+2. **Audit Full Trajectories, Not Just Scalar Scores:** Inspecting raw ATIF tool-call traces immediately surfaced non-obvious bugs (`start_line"` silent resets, `write_file` path errors, `missing params` colon splits) that aggregate pass/fail metrics hid.
+3. **Never Overfit Final Selection to High-Variance Public Splits:** With only 58 Public tasks (`SD ≈ 1.5–1.8` tasks/draw), trusting architectural fundamentals and full trace diagnostics over a single noisy Public draw (`0.15` vs `0.17`) is critical when selecting final submissions.
